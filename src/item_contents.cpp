@@ -2972,6 +2972,13 @@ void item_contents::info( std::vector<iteminfo> &info, const iteminfo_query *par
     }
 }
 
+void item_contents::preserve_location( const tripoint_abs_ms &location )
+{
+    for( item_pocket &pocket : contents ) {
+        pocket.preserve_location( location );
+    }
+}
+
 void item_contents::favorite_settings_menu( item_location il )
 {
     std::vector<item_location> to_organize;

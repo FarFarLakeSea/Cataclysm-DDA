@@ -411,6 +411,8 @@ class item_pocket
          */
         bool better_pocket( const item_pocket &rhs, const item &it, bool nested = false ) const;
 
+        void preserve_location(const tripoint_abs_ms& location);
+
         bool operator==( const item_pocket &rhs ) const;
 
         favorite_settings settings;

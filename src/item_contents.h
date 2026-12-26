@@ -453,6 +453,8 @@ class item_contents
         void remove_internal( const std::function<bool( item & )> &filter,
                               int &count, std::list<item> &res );
 
+        void preserve_location(const tripoint_abs_ms& location);
+
         void info( std::vector<iteminfo> &info, const iteminfo_query *parts ) const;
 
         /** Read the items in the MOD pocket only. */

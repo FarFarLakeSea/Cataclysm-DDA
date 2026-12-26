@@ -1762,11 +1762,24 @@ void map::reconcile_loaded_items( const reconcile_scope scope )
     }
 
     std::vector<int64_t> seen;
-    auto reconcile_recursive = [&wakeups, &index, &seen]( item_location loc ) -> VisitResponse {
-        if( !loc.valid() )
-        {
-            return VisitResponse::SKIP;
+
+    // Pre-filter before building item_location trees so mundane items cost no allocations.
+    const auto item_needs_reconcile = [&wakeups]( const item & it ) {
+        return may_have_scheduled_wakeups( it ) ||
+               wakeups.has_any_for( it.uid().get_value() );
+    };
+    const auto tree_needs_reconcile = [&item_needs_reconcile]( const item & it ) {
+        if( item_needs_reconcile( it ) ) {
+            return true;
         }
+        if( it.container_type_pockets_empty() ) {
+            return false;
+        }
+        return it.has_item_with( item_needs_reconcile );
+    };
+
+    auto reconcile_recursive = [&wakeups, &index, &seen,
+                                &item_needs_reconcile]( item_location loc ) -> VisitResponse {
         if( loc->is_craft() )
         {
             // On the token as well as the live step: the stale branch keeps the token and
@@ -1787,7 +1800,10 @@ void map::reconcile_loaded_items( const reconcile_scope scope )
                 }
             }
         }
-        wakeups.rebuild_for_item( loc );
+        if( item_needs_reconcile( *loc ) )
+        {
+            wakeups.rebuild_for_item( loc );
+        }
         return VisitResponse::NEXT;
     };
 
@@ -1801,18 +1817,25 @@ void map::reconcile_loaded_items( const reconcile_scope scope )
             for( int gridz = zmin; gridz <= zmax; gridz++ ) {
                 const tripoint_rel_sm grid( gridx, gridy, gridz );
                 submap *const sm = get_submap_at_grid( grid );
-                if( sm == nullptr ) {
+                if( sm == nullptr || sm->is_uniform() ) {
                     continue;
                 }
                 for( int sx = 0; sx < SEEX; ++sx ) {
                     for( int sy = 0; sy < SEEY; ++sy ) {
-                        const tripoint_bub_ms p( sx + gridx * SEEX,
-                                                 sy + gridy * SEEY, gridz );
-                        const map_cursor cur( this, p );
+                        cata::colony<item> &items = sm->get_items( { sx, sy } ); //return type of submap::get_items. So we dont have to copy anything
+                        if( items.empty() ) {
+                            continue;
+                        }
                         // rather than visiting the map_cursor, we need to pull the items out
                         // otherwise we get an infinite loop with reconcile since map_cursor::visit
                         // loads a tinymap off-bubble, and that load reconciles again
-                        for( item &it : sm->get_items( { sx, sy } ) ) {
+                        for( item &it : items ) {
+                            if( !tree_needs_reconcile( it ) ) {
+                                continue;
+                            }
+                            const tripoint_bub_ms p(sx + gridx * SEEX,
+                                sy + gridy * SEEY, gridz);
+                            const map_cursor cur(this, p);
                             item_location( cur, &it ).visit_items( reconcile_recursive );
                         }
                     }
@@ -1821,12 +1844,26 @@ void map::reconcile_loaded_items( const reconcile_scope scope )
         }
     }
 
+    // Every part that holds items, not vehicle_cursor::visit_items (which redirects every
+    // part on a mount to the first CARGO part, re-walking it per stacked part and skipping
+    // any second cargo part at the same mount).
     for( wrapped_vehicle &wv : get_vehicles() ) {
         if( wv.v == nullptr ) {
             continue;
         }
         for( const vpart_reference &vpr : wv.v->get_all_parts() ) {
-            vehicle_cursor( *wv.v, vpr.part_index() ).visit_items( reconcile_recursive );
+            vehicle_part &vp = wv.v->part( vpr.part_index() );
+            vehicle_stack items = wv.v->get_items( vp );
+            if( items.empty() ) {
+                continue;
+            }
+            const vehicle_cursor cur( *wv.v, vpr.part_index() );
+            for( item &it : items ) {
+                if( !tree_needs_reconcile( it ) ) {
+                    continue;
+                }
+                item_location( cur, &it ).visit_items( reconcile_recursive );
+            }
         }
     }
 

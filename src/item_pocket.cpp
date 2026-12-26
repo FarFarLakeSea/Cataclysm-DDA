@@ -799,6 +799,13 @@ int item_pocket::remaining_ammo_capacity( const ammotype &ammo ) const
     return std::max( 0, total_capacity - ammo_count );
 }
 
+void item_pocket::preserve_location(const tripoint_abs_ms& location)
+{
+    for (item& it : contents) {
+        it.preserve_location(location);
+    }
+}
+
 std::set<ammotype> item_pocket::ammo_types() const
 {
     std::set<ammotype> ret;
