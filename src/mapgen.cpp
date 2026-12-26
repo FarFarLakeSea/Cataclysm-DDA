@@ -6763,17 +6763,19 @@ std::vector<item *> map::place_items(
                 } else if( item_cat_spawn_rate < 1.0f ) {
                     // for items with category spawn rate less than 1, roll a dice to see if they should spawn
                     if( rng_float( 0.0f, 1.0f ) <= item_cat_spawn_rate ) {
-                        add_res_itm( itm );
+                        add_res_itm( std::move(itm) );
                     }
                 } else {
                     // for items with category spawn rate more or equal to 1, spawn item at least one time...
-                    add_res_itm( itm );
+                    // check once so it's not added unnecessarily
+                    const item_category& cat = itm.get_category_of_contents();
+                    add_res_itm(std::move(itm));
 
                     if( item_cat_spawn_rate > 1.0f ) {
                         // ...then create a list with items from the same item group and remove all items with differing category from that list
                         // so if the original item was e.g. from 'guns' category, the list will contain only items from the 'guns' category...
                         Item_list extra_spawn = item_group::items_from( group_id, turn, spawn_flags::use_spawn_rate );
-                        extra_spawn.erase( std::remove_if( extra_spawn.begin(), extra_spawn.end(), [&itm]( item & it ) {
+                        extra_spawn.erase( std::remove_if( extra_spawn.begin(), extra_spawn.end(), [&cat]( item & it ) {
                             return it.get_category_of_contents() != itm.get_category_of_contents();
                         } ), extra_spawn.end() );
 
