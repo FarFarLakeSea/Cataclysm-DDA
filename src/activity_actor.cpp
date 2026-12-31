@@ -6826,17 +6826,17 @@ void fill_liquid_activity_actor::handle_liquid( Character &who )
         // 2. Transfer charges.
 
         const vehicle *veh = nullptr;
-        size_t part;
+        size_t part = 0;
         switch( destination.dest_opt ) {
             case liquid_dest::LD_VEH: {
                 const optional_vpart_position vp = here.veh_at( destination.pos );
                 if( vp ) {
+                    const vpart_reference vpr( vp->vehicle(), destination.vp_index );
+                    veh = &vp->vehicle();
+                    part = destination.vp_index;
                     std::function<bool ( const vehicle_part & )> match_vp = [&veh, &part]( const vehicle_part & pa ) {
                         return &veh->part( part ) != &pa;
                     };
-
-                    const vpart_reference vpr( vp->vehicle(), destination.vp_index );
-                    veh = &vp->vehicle();
                     if( source.type == liquid_source_type::VEHICLE &&
                         here.veh_at( *source.as_vehicle_part )->vehicle().fuel_left( here, liquid.typeId(),
                                 ( veh ? match_vp : return_true<const vehicle_part &> ) ) <= 0 ) {
@@ -6907,12 +6907,14 @@ void fill_liquid_activity_actor::handle_liquid( Character &who )
             case liquid_source_type::MAP_ITEM: {
                 liquid.charges -= removed_charges;
                 if( liquid.charges <= 0 ) {
+                    const std::string liquid_name = liquid.type_name( 1 );
+                    source.standard_item.remove_item();
                     if( here.ter( source_pos )->has_examine( iexamine::gaspump ) ) {
                         add_msg( _( "With a clang and a shudder, the %s pump goes silent." ),
-                                 liquid.type_name( 1 ) );
+                                 liquid_name );
                     } else if( const furn_id &f = here.furn( source_pos ); f->has_examine( iexamine::fvat_full ) ) {
                         add_msg( _( "You squeeze the last drops of %s from the vat." ),
-                                 liquid.type_name( 1 ) );
+                                 liquid_name );
                         map_stack items_here = here.i_at( source_pos );
                         if( items_here.empty() ) {
                             if( f == furn_f_fvat_wood_full ) {
@@ -6923,7 +6925,7 @@ void fill_liquid_activity_actor::handle_liquid( Character &who )
                         }
                     } else if( f->has_examine( iexamine::compost_full ) ) {
                         add_msg( _( "You squeeze the last drops of %s from the tank." ),
-                                 liquid.type_name( 1 ) );
+                                 liquid_name );
                         map_stack items_here = here.i_at( source_pos );
                         if( items_here.empty() ) {
                             if( f == furn_f_compost_full ) {
@@ -6932,7 +6934,6 @@ void fill_liquid_activity_actor::handle_liquid( Character &who )
                         }
                     }
                     //act.set_to_null();
-                    source.standard_item.remove_item();
                 }
                 break;
             }
@@ -9106,6 +9107,21 @@ void milk_activity_actor::finish( player_activity &act, Character & )
     if( source_mon == nullptr ) {
         debugmsg( "could not find source creature for liquid transfer" );
         return;
+    }
+    if( milking_tie ) {
+        source_mon->remove_effect( effect_tied );
+    }
+}
+
+void milk_activity_actor::canceled( player_activity &, Character & )
+{
+    if( !milking_tie ) {
+        return;
+    }
+    map &here = get_map();
+    const tripoint_bub_ms source_pos = here.get_bub( monster_coords );
+    if( monster *source_mon = get_creature_tracker().creature_at<monster>( source_pos ) ) {
+        source_mon->remove_effect( effect_tied );
     }
 }
 

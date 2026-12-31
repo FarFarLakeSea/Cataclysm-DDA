@@ -50,7 +50,7 @@ struct liquid_wrapper {
     std::optional<tripoint_abs_ms> as_monster;
 
     // this wrapper was not created from a previously existing source item
-    bool source_item_new; // NOLINT(cata-serialize)
+    bool source_item_new = false;
 
     explicit liquid_wrapper( const item_location &source_loc ) : type( liquid_source_type::MAP_ITEM ),
         standard_item( source_loc ), source_item_new( false ) {

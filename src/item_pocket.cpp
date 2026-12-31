@@ -831,9 +831,13 @@ bool item_pocket::handle_liquid_or_spill( Character &guy, const item_location &p
             return false;
         }
         if( iter->made_of( phase_id::LIQUID ) ) {
-            liquid_wrapper handled_liquid = liquid_wrapper(
-                                                item_location( parent_container, &*iter ) );
+            item_location liquid_loc( parent_container, &*iter );
+            const int before_charges = iter->charges;
+            liquid_wrapper handled_liquid = liquid_wrapper( liquid_loc );
             if( !liquid_handler::handle_liquid( guy, handled_liquid, std::nullopt, 1 ) ) {
+                return false;
+            }
+            if( liquid_loc && liquid_loc->charges >= before_charges ) {
                 return false;
             }
             iter = contents.begin(); // liquid handling takes care of source liquid
@@ -1917,10 +1921,12 @@ void item_pocket::on_pickup( Character &guy, const item_location &parent_contain
 {
     if( will_spill() ) {
         while( !empty() ) {
-            handle_liquid_or_spill( guy, parent_container );
+            const bool handled = handle_liquid_or_spill( guy, parent_container );
             // can't put down carried container, so spill what's left
-            if( guy.is_npc() && !empty() ) {
+            if( ( guy.is_npc() || !parent_container ) && !empty() ) {
                 spill_contents( guy.pos_bub() );
+            } else if( !handled ) {
+                break;
             }
         }
         restack();

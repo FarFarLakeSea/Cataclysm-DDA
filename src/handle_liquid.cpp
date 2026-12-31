@@ -15,6 +15,7 @@
 #include "cached_options.h"
 #include "cata_utility.h"
 #include "character.h"
+#include "color.h"
 #include "coordinates.h"
 #include "creature_tracker.h"
 #include "debug.h"
@@ -24,6 +25,7 @@
 #include "iexamine.h"
 #include "item.h"
 #include "item_location.h"
+#include "itype.h"
 #include "json.h"
 #include "line.h"
 #include "map.h"
@@ -34,8 +36,10 @@
 #include "monster.h"
 #include "string_formatter.h"
 #include "translations.h"
+#include "type_id.h"
 #include "uilist.h"
 #include "units.h"
+#include "veh_interact.h"
 #include "vehicle.h"
 #include "vehicle_selector.h"
 #include "visitable.h"
@@ -194,13 +198,11 @@ void liquid_wrapper::serialize( JsonOut &jsout ) const
     jsout.member( "as_vehicle_part", as_vehicle_part );
     jsout.member( "vp_index", static_cast<uint64_t>( vp_index ) );
     jsout.member( "as_monster", as_monster );
+    jsout.member( "source_item_new", source_item_new );
 
-    // these items don't actually exist and must be serialized
-    if( type == liquid_source_type::INFINITE_MAP ||
-        type == liquid_source_type::MONSTER ) {
-        if( liquid_source_item ) {
-            jsout.member( "fake_item", ::serialize( *liquid_source_item ) );
-        }
+    // these items don't have a standard_item location and must be serialized
+    if( type != liquid_source_type::MAP_ITEM && liquid_source_item ) {
+        jsout.member( "fake_item", ::serialize( *liquid_source_item ) );
     }
 
     jsout.end_object();
@@ -223,6 +225,7 @@ void liquid_wrapper::deserialize( const JsonValue &jsin )
     vp_index = static_cast<size_t>( vp_index_as_int );
 
     data.read( "as_monster", as_monster );
+    data.read( "source_item_new", source_item_new );
 
     if( data.has_member( "fake_item" ) ) {
         item fake_item;
@@ -471,67 +474,70 @@ static bool get_liquid_destination( const liquid_wrapper &source, liquid_dest_op
         }
         // Sometimes the cont parameter is omitted, but the liquid is still within a container that counts
         // as valid target for the liquid. So check for that.
-        if( cont == liquid_item || ( !cont->empty() && target.item_loc.has_item( *liquid_item ) ) ) {
-            //if( cont == source || ( !cont->empty() && target.item_loc.has_item( liquid ) ) ) {
-            //if( cont == liquid_item || ( !cont->empty() && cont->has_item( *liquid_item ) ) ) {
+        const item *const source_container = source.get_container();
+        if( cont == source_container ||
+            ( !cont->empty() && target.item_loc.has_item( *liquid_item ) ) ) {
             add_msg( m_info, _( "That's the same container!" ) );
             return; // The user has intended to do something, but mistyped.
         }
         target.dest_opt = LD_ITEM;
     } );
     // This handles liquids stored in vehicle parts directly (e.g. tanks).
-
     std::set<vehicle *> adjacent_vehicles;
-    std::set<vpart_reference> adjacent_fluid_tanks;
 
     vehicle *source_veh = nullptr;
     if( source.type == liquid_source_type::VEHICLE ) {
-        source_veh = &here.veh_at( *source.as_vehicle_part )->vehicle();
+        if( const optional_vpart_position src_vp = here.veh_at( *source.as_vehicle_part ) ) {
+            source_veh = &src_vp->vehicle();
+        }
     }
 
-    const auto veh_accepts_liquid = [&liquid_item]( const vpart_reference & pt ) {
-        return pt.part().can_reload( *liquid_item );
+    const auto tank_accepts_liquid = [&source, source_veh, liquid_item](
+    const vehicle & veh, const vehicle_part & pt, const int part_idx ) {
+        if( source.type == liquid_source_type::VEHICLE &&
+            &veh == source_veh &&
+            part_idx == static_cast<int>( source.vp_index ) ) {
+            return false;
+        }
+        return pt.is_tank() && pt.can_reload( *liquid_item );
     };
+
     for( const tripoint_bub_ms &e : here.points_in_radius( player_character.pos_bub(), 1 ) ) {
-
-        optional_vpart_position ovp = here.veh_at( e );
-        if( ovp ) {
-            vehicle_part_range vp_range = ovp->vehicle().get_all_parts();
-
-            for( const vpart_reference &pt : vp_range ) {
-                if( veh_accepts_liquid( pt ) && e != liquid_pos ) {
-                    adjacent_fluid_tanks.insert( pt );
-                }
-            }
+        vehicle *veh = veh_pointer_or_null( here.veh_at( e ) );
+        if( !veh ) {
+            continue;
         }
-
+        const vehicle_part_range vp_range = veh->get_all_parts();
+        if( std::any_of( vp_range.begin(), vp_range.end(), [&]( const vpart_reference & pt ) {
+        return tank_accepts_liquid( *veh, pt.part(), pt.part_index() );
+        } ) ) {
+            adjacent_vehicles.insert( veh );
+        }
     }
-    for( const vpart_reference &vpr : adjacent_fluid_tanks ) {
 
-        vehicle *fluid_tank_veh = &vpr.vehicle();
-        if( fluid_tank_veh == source_veh && fluid_tank_veh->has_part( "FLUIDTANK" ) ) {
-            for( const vpart_reference &vp : fluid_tank_veh->get_avail_parts( "FLUIDTANK" ) ) {
-                if( vp.part().get_base().can_reload_with( *liquid_item, true ) ) {
-
-                    menu_entries.emplace_back( -1, true, MENU_AUTOASSIGN,
-                                               string_format( _( "Fill available tank of %s" ), fluid_tank_veh->name ) );
-                    actions.emplace_back( [ &, vp]() {
-                        target.pos = vp.pos_bub( here );
-                        target.vp_index = vp.part_index();
-                        target.dest_opt = LD_VEH;
-                    } );
-                    break;
-                }
+    for( vehicle *veh : adjacent_vehicles ) {
+        const std::string label = veh == source_veh
+                                  ? string_format( _( "Fill available tank of %s" ), veh->name )
+                                  : string_format( _( "Fill nearby vehicle %s" ), veh->name );
+        menu_entries.emplace_back( -1, true, MENU_AUTOASSIGN, label );
+        actions.emplace_back( [ &, veh]() {
+            auto sel = [&]( const map &, const vehicle_part & pt ) {
+                return tank_accepts_liquid( *veh, pt, veh->index_of_part( &pt ) );
+            };
+            const units::volume stack = 250_ml / liquid_item->type->stack_size;
+            const std::string title = string_format(
+                                          _( "Select target tank for <color_%s>%.1fL %s</color>" ),
+                                          get_all_colors().get_name( liquid_item->color() ),
+                                          round_up( to_liter( liquid_item->charges * stack ), 1 ),
+                                          liquid_item->tname() );
+            const std::optional<vpart_reference> vpr = veh_interact::select_part( here, *veh, sel, title );
+            if( !vpr ) {
+                return;
             }
-        } else {
-            menu_entries.emplace_back( -1, true, MENU_AUTOASSIGN, string_format( _( "Fill nearby vehicle %s" ),
-                                       fluid_tank_veh->name ) );
-            actions.emplace_back( [ &, vpr]() {
-                target.pos = vpr.pos_bub( here );
-                target.vp_index = vpr.part_index();
-                target.dest_opt = LD_VEH;
-            } );
-        }
+            target.pos = vpr->pos_bub( here );
+            target.vp_index = vpr->part_index();
+            target.dest_opt = LD_VEH;
+        } );
     }
 
     for( const tripoint_bub_ms &target_pos : here.points_in_radius( player_character.pos_bub(), 1 ) ) {
@@ -542,7 +548,8 @@ static bool get_liquid_destination( const liquid_wrapper &source, liquid_dest_op
             continue;
         }
         const std::string dir = direction_name( direction_from( player_character.pos_bub(), target_pos ) );
-        menu_entries.emplace_back( -1, true, MENU_AUTOASSIGN, _( "Pour into an adjacent keg (%s)" ), dir );
+        menu_entries.emplace_back( -1, true, MENU_AUTOASSIGN,
+                                   string_format( _( "Pour into an adjacent keg (%s)" ), dir ) );
         actions.emplace_back( [ &, target_pos]() {
             target.pos = target_pos;
             target.dest_opt = LD_KEG;
@@ -624,13 +631,29 @@ static bool liquid_destination_full( const liquid_wrapper &source,
             break;
         }
         case LD_KEG: {
-            units::volume keg_cap = 0_ml;
-            if( iexamine::has_keg( destination.pos ) ) {
-                const furn_t &furn = get_map().furn( destination.pos ).obj();
-                keg_cap = furn.keg_capacity;
+            if( !iexamine::has_keg( destination.pos ) ) {
+                return true;
             }
-            return keg_cap <= 0_ml;
-            break;
+            map &here = get_map();
+            const units::volume keg_cap = here.furn( destination.pos ).obj().keg_capacity;
+            if( keg_cap <= 0_ml ) {
+                return true;
+            }
+            map_stack stack = here.i_at( destination.pos );
+            if( stack.empty() ) {
+                return false;
+            }
+            const item &existing = stack.only_item();
+            if( existing.typeId() != source.get_item()->typeId() ) {
+                add_msg( _( "The %s already contains some %s, you can't add a different liquid to it." ),
+                         here.name( destination.pos ), item::nname( existing.typeId() ) );
+                return true;
+            }
+            if( existing.volume() >= keg_cap ) {
+                add_msg( _( "The %s is full." ), here.name( destination.pos ) );
+                return true;
+            }
+            return false;
         }
         case LD_VEH: {
             const optional_vpart_position vp = get_map().veh_at( destination.pos );

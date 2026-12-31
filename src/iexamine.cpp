@@ -4129,7 +4129,9 @@ void iexamine::fvat_full( Character &you, const tripoint_bub_ms &examp )
 
     const std::string booze_name = brew_i.tname();
     item_location loc( map_cursor( examp ), &*items_here.begin() );
-    if( liquid_handler::handle_liquid( liquid_wrapper( loc ) ) && loc->charges == 0 ) {
+    if( liquid_handler::handle_liquid( liquid_wrapper( loc ) ) &&
+        ( !loc || loc->charges == 0 ) &&
+        here.furn( examp )->has_examine( iexamine::fvat_full ) ) {
         fvat_set_empty( examp );
         add_msg( _( "You squeeze the last drops of %s from the vat." ), booze_name );
     }
@@ -4424,7 +4426,9 @@ void iexamine::compost_full( Character &you, const tripoint_bub_ms &examp )
 
     const std::string compost_name = compost_i.tname();
     item_location loc( map_cursor( examp ), &*items_here.begin() );
-    if( liquid_handler::handle_liquid( liquid_wrapper( loc ) ) && loc->charges == 0 ) {
+    if( liquid_handler::handle_liquid( liquid_wrapper( loc ) ) &&
+        ( !loc || loc->charges == 0 ) &&
+        here.furn( examp )->has_examine( iexamine::compost_full ) ) {
         compost_set_empty( examp );
         add_msg( _( "You squeeze the last drops of %s from the tank." ), compost_name );
     }
