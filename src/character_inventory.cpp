@@ -2790,8 +2790,15 @@ bool Character::unload( item_location &loc, bool bypass_activity,
             ammo.set_flag( flag_FILTHY );
         }
 
-        if( ammo.made_of_from_type( phase_id::LIQUID ) ) {
-            return liquid_handler::handle_liquid( liquid_wrapper( loc ), std::nullopt, 1 );
+        if( ammo.made_of( phase_id::LIQUID ) ) {
+            liquid_wrapper lw( ammo );
+            if( !liquid_handler::handle_liquid( *this, lw, std::nullopt, 1 ) ) {
+                return false;
+            }
+            qty -= lw.get_item() ? lw.get_item()->charges : 0;
+            if( qty <= 0 ) {
+                return true;
+            }
         } else if( !this->add_or_drop_with_msg( ammo, qty > 1 ) ) {
             return false;
         }

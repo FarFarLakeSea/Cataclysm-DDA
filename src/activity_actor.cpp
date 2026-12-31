@@ -6676,16 +6676,26 @@ void unload_activity_actor::unload( Character &who, item_location &target )
              } ) {
 
             for( item *contained : it.all_items_top( ptype, true ) ) {
-                int old_charges = contained->charges;
+                const int old_charges = contained->charges;
+                const bool is_liquid = contained->made_of( phase_id::LIQUID );
                 item_location contained_loc( target, contained );
+                item_pocket *const contained_pocket = contained_loc.parent_pocket();
                 const bool consumed = who.add_or_drop_with_msg( contained_loc, true, &it, contained );
-                if( consumed || contained->charges != old_charges ) {
+                if( consumed || !contained_loc || contained_loc->charges != old_charges ) {
                     changed = true;
-                    handler.unseal_pocket_containing( item_location( target, contained ) );
+                    if( contained_loc ) {
+                        handler.unseal_pocket_containing( contained_loc );
+                    } else {
+                        if( contained_pocket ) {
+                            contained_pocket->unseal();
+                        }
+                        target.on_contents_changed();
+                        handler.add_unsealed( target );
+                    }
                 }
                 // handle_liquid handles removal
-                if( consumed && !contained->made_of( phase_id::LIQUID ) ) {
-                    target.remove_item( *contained );
+                if( consumed && !is_liquid && contained_loc ) {
+                    target.remove_item( *contained_loc );
                 }
             }
 
@@ -6711,14 +6721,16 @@ void unload_activity_actor::unload( Character &who, item_location &target )
         if( contained->ammo_type() == ammo_plutonium ) {
             contained->charges /= PLUTONIUM_CHARGES;
         }
+        const bool is_liquid = contained->made_of( phase_id::LIQUID );
         if( who.add_or_drop_with_msg( contained, true, &it, contained.get_item() ) ) {
-            if( !contained->made_of_from_type( phase_id::LIQUID ) ) {
-                qty += contained->charges;
-                remove_contained.push_back( contained );
-                actually_unloaded = true;
-            } else {
+            if( is_liquid || !contained ) {
                 return VisitResponse::ABORT;
             }
+            qty += contained->charges;
+            remove_contained.push_back( contained );
+            actually_unloaded = true;
+        } else if( !contained ) {
+            return VisitResponse::ABORT;
         }
 
         return VisitResponse::SKIP;

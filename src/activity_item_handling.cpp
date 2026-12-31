@@ -3531,7 +3531,7 @@ bool fetch_required_activity_actor::fetch_activity(
                         drop_moved_item( you, take_out_of_container( loc, quantity ), src_loc, dest,
                                          activity_to_restore );
                     } else {
-                        move_item( you, it, quantity, src_loc, dest, ovp, activity_to_restore );
+                        move_item( you, it, quantity, src_loc, dest, std::nullopt, activity_to_restore );
                     }
                     return true;
                     // other tasks want the item picked up
