@@ -6816,11 +6816,17 @@ void fill_liquid_activity_actor::handle_liquid( Character &who )
 
         // we can't (currently) specify a charge amount for the pour_into functions
         // so make a copy of the liquid transferred and find how many charges were removed
-        item liquid_copy = liquid;
-        const int original_charges = liquid.charges;
         if( liquid.has_temperature() && units::to_joule_per_gram( liquid.specific_energy ) < 0 ) {
             liquid.set_item_temperature( std::max( get_weather().get_temperature( who.pos_bub() ),
                                                    temperatures::cold ) );
+        }
+        item liquid_copy = liquid;
+        const int original_charges = liquid.charges;
+        if( ( destination.dest_opt == liquid_dest::LD_ITEM && destination.item_loc &&
+              destination.item_loc->is_watertight_container() ) ||
+            destination.dest_opt == liquid_dest::LD_KEG ||
+            destination.dest_opt == liquid_dest::LD_VEH ) {
+            liquid_copy.unset_flag( flag_FROM_FROZEN_LIQUID );
         }
 
         // 2. Transfer charges.
@@ -6852,7 +6858,9 @@ void fill_liquid_activity_actor::handle_liquid( Character &who )
                 break;
             }
             case liquid_dest::LD_ITEM:
-                who.pour_into( destination.item_loc, liquid_copy, true, true );
+                if( who.pour_into( destination.item_loc, liquid_copy, true, true ) ) {
+                    destination.item_loc.make_active();
+                }
                 break;
             case liquid_dest::LD_GROUND:
             case liquid_dest::LD_KEG:
@@ -6934,6 +6942,8 @@ void fill_liquid_activity_actor::handle_liquid( Character &who )
                         }
                     }
                     //act.set_to_null();
+                } else if( source.standard_item && source.standard_item.has_parent() ) {
+                    source.standard_item.parent_item().on_contents_changed();
                 }
                 break;
             }
@@ -6968,21 +6978,6 @@ void fill_liquid_activity_actor::handle_liquid( Character &who )
 
 void fill_liquid_activity_actor::finish()
 {
-    /*
-        item_location &dest_loc = destination.item_loc;
-        if( dest_loc != item_location::nowhere ) {
-            if( ( destination.dest_opt == LD_ITEM &&
-                  dest_loc->is_watertight_container() ) || destination.dest_opt == LD_KEG ) {
-                //dest_loc->unset_flag(flag_id(json_flag_FROM_FROZEN_LIQUID));
-                if( dest_loc.where() == item_location::type::container ) {
-                    dest_loc.parent_item().on_contents_changed();
-                }
-                if( dest_loc->charges == 0 ) {
-                    dest_loc.remove_item();
-                }
-            }
-        }*/
-
 }
 
 void fill_liquid_activity_actor::serialize( JsonOut &jsout ) const

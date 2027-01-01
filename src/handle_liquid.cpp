@@ -314,7 +314,13 @@ bool handle_npc_liquid( liquid_wrapper &source, Character &who )
         return VisitResponse::NEXT;
     }
     );
+    const item *const source_container = source.get_container();
     for( item_location &container_loc : container_locs ) {
+        if( source_container != nullptr && container_loc.get_item() == source_container ) {
+            capacities.push_back( 0 );
+            priorities.push_back( 0 );
+            continue;
+        }
         const bool is_carried = container_loc.carrier() != nullptr;
         const bool allow_buckets = container_loc.where() == item_location::type::map;
         // The amount of liquid that can fit into the container
@@ -367,11 +373,15 @@ bool handle_npc_liquid( liquid_wrapper &source, Character &who )
             }
         }
         if( best_idx < 0 ) {
-            // No suitable container, drop liquid container if possible; if not, spill on the ground
+            // No suitable container, drop liquid container if carried. Otherwise spill it
             liquid_handled = true;
-            if( source_is_loc && source.type == liquid_source_type::MAP_ITEM ) {
-                who.drop( source.standard_item.parent_item(), who.pos_bub() );
-                break;
+            if( source_is_loc && source.type == liquid_source_type::MAP_ITEM &&
+                source.standard_item.has_parent() ) {
+                item_location parent = source.standard_item.parent_item();
+                if( parent.held_by( who ) ) {
+                    who.drop( parent, who.pos_bub() );
+                    break;
+                }
             }
             here.add_item_or_charges( char_pos, liquid );
             liquid.charges = 0;
@@ -381,6 +391,13 @@ bool handle_npc_liquid( liquid_wrapper &source, Character &who )
         liquid_handled |= amount > 0;
         liquid.charges -= container_locs[best_idx]->fill_with( liquid, amount );
         capacities[best_idx] = 0;
+    }
+    if( source_is_loc && source.type == liquid_source_type::MAP_ITEM && source.standard_item ) {
+        if( liquid.charges <= 0 ) {
+            source.standard_item.remove_item();
+        } else if( liquid_handled && source.standard_item.has_parent() ) {
+            source.standard_item.parent_item().on_contents_changed();
+        }
     }
     who.invalidate_weight_carried_cache();
     return liquid_handled;
@@ -700,31 +717,43 @@ bool handle_liquid( const liquid_wrapper &source, const std::optional<liquid_des
 bool handle_liquid( liquid_wrapper &source, const std::optional<liquid_dest_opt> &destination,
                     const int dest_container_search_radius )
 {
+    if( !source ) {
+        return false;
+    }
     const item &liquid_item = *source.get_item();
     if( !can_handle_liquid( liquid_item ) ) {
         return false;
     }
-    liquid_dest_opt found_destination;
+    if( liquid_item.charges == 0 ) {
+        // no need to handle a 0-charge liquid
+        return false;
+    }
 
+    liquid_dest_opt found_destination;
     if( !!destination ) {
         found_destination = *destination;
-    } else {
-        // requires a player UI input
-        bool found = get_liquid_destination( source, found_destination, dest_container_search_radius );
-        if( !found ) {
+        if( liquid_destination_full( source, found_destination ) ) {
             return false;
+        }
+    } else {
+        while( true ) {
+            found_destination = liquid_dest_opt();
+            // requires a player UI input
+            bool found = get_liquid_destination( source, found_destination, dest_container_search_radius );
+            if( !found ) {
+                return false;
+            }
+            if( !liquid_destination_full( source, found_destination ) ) {
+                break;
+            }
+            if( !source.source_item_was_new() ) {
+                return false;
+            }
         }
     }
 
     if( !item_made_of_liquid( liquid_item ) ) {
         // "canceled by the user" because we cannot handle it.
-        return false;
-    }
-    if( source.get_item()->charges == 0 ) {
-        // no need to handle a 0-charge liquid
-        return false;
-    }
-    if( liquid_destination_full( source, found_destination ) ) {
         return false;
     }
 
